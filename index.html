@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>지렁이 사과 먹기 (20x20)</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: #111827;
+      color: #f9fafb;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 20px;
+    }
+    .hud {
+      width: 480px;
+      max-width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #1f2937;
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 1px solid #374151;
+    }
+    .stats {
+      display: flex;
+      gap: 20px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .stats span em {
+      font-style: normal;
+      color: #34d399;
+    }
+    button {
+      background: #10b981;
+      color: #06281e;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #34d399;
+    }
+    .board-wrap {
+      position: relative;
+      width: 480px;
+      height: 480px;
+      max-width: 92vw;
+      max-height: 92vw;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: #0f172a;
+      border: 3px solid #475569;
+      border-radius: 10px;
+    }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      background: rgba(15, 23, 42, 0.82);
+      border-radius: 10px;
+      text-align: center;
+      padding: 20px;
+    }
+    .overlay.hidden {
+      display: none;
+    }
+    .overlay h2 {
+      font-size: 26px;
+    }
+    .overlay p {
+      color: #d1d5db;
+      font-size: 15px;
+    }
+    .help {
+      font-size: 13px;
+      color: #9ca3af;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="stats">
+      <div>사과: <em id="score">0</em> / 50</div>
+      <div>길이: <em id="length">3</em></div>
+    </div>
+    <button id="restartBtn" type="button">재시작</button>
+  </div>
+
+  <div class="board-wrap">
+    <canvas id="gameCanvas" width="480" height="480"></canvas>
+    <div id="overlay" class="overlay">
+      <h2 id="overlayTitle">지렁이 사과 먹기</h2>
+      <p id="overlayDesc">방향키로 지렁이를 움직여 사과 50개를 먹으면 클리어!<br />벽에 부딪히면 게임이 끝납니다.</p>
+      <button id="startBtn" type="button">게임 시작</button>
+    </div>
+  </div>
+
+  <div class="help">조작: 방향키 (↑ ↓ ← →) · 재시작: R 키 또는 상단 재시작 버튼</div>
+
+  <script>
+    const GRID_SIZE = 20;      // 20 x 20 정사각형 격자맵
+    const WIN_SCORE = 50;      // 사과 50개 먹으면 클리어
+    const TICK_MS = 130;       // 이동 간격(ms)
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const cellSize = canvas.width / GRID_SIZE;
+
+    const scoreEl = document.getElementById("score");
+    const lengthEl = document.getElementById("length");
+    const overlay = document.getElementById("overlay");
+    const overlayTitle = document.getElementById("overlayTitle");
+    const overlayDesc = document.getElementById("overlayDesc");
+    const startBtn = document.getElementById("startBtn");
+    const restartBtn = document.getElementById("restartBtn");
+
+    let snake = [];
+    let direction = { x: 1, y: 0 };
+    let nextDirection = { x: 1, y: 0 };
+    let apple = { x: 15, y: 10 };
+    let score = 0;
+    let status = "idle"; // "idle" | "playing" | "gameover" | "cleared"
+    let loopId = null;
+
+    function spawnApple() {
+      const occupied = new Set(snake.map(seg => `${seg.x},${seg.y}`));
+      const freeCells = [];
+      for (let y = 0; y < GRID_SIZE; y++) {
+        for (let x = 0; x < GRID_SIZE; x++) {
+          if (!occupied.has(`${x},${y}`)) {
+            freeCells.push({ x, y });
+          }
+        }
+      }
+      if (freeCells.length > 0) {
+        apple = freeCells[Math.floor(Math.random() * freeCells.length)];
+      }
+    }
+
+    function updateHud() {
+      scoreEl.textContent = score;
+      lengthEl.textContent = snake.length;
+    }
+
+    function showOverlay(title, desc, btnText) {
+      overlayTitle.textContent = title;
+      overlayDesc.innerHTML = desc;
+      startBtn.textContent = btnText;
+      overlay.classList.remove("hidden");
+    }
+
+    function hideOverlay() {
+      overlay.classList.add("hidden");
+    }
+
+    function initGame(autoStart = true) {
+      const midY = Math.floor(GRID_SIZE / 2);
+      snake = [
+        { x: 10, y: midY },
+        { x: 9, y: midY },
+        { x: 8, y: midY }
+      ];
+      direction = { x: 1, y: 0 };
+      nextDirection = { x: 1, y: 0 };
+      score = 0;
+      spawnApple();
+      updateHud();
+      draw();
+
+      if (loopId) {
+        clearInterval(loopId);
+        loopId = null;
+      }
+
+      if (autoStart) {
+        status = "playing";
+        hideOverlay();
+        loopId = setInterval(step, TICK_MS);
+      } else {
+        status = "idle";
+        showOverlay(
+          "지렁이 사과 먹기",
+          "방향키로 지렁이를 움직여 사과 50개를 먹으면 클리어!<br />벽에 부딪히면 게임이 끝납니다.",
+          "게임 시작"
+        );
+      }
+    }
+
+    function finishGame(nextStatus) {
+      status = nextStatus;
+      if (loopId) {
+        clearInterval(loopId);
+        loopId = null;
+      }
+      if (nextStatus === "gameover") {
+        showOverlay(
+          "게임 오버!",
+          `벽에 부딪혔습니다. 먹은 사과: <strong>${score}</strong> / ${WIN_SCORE}개`,
+          "다시 시작"
+        );
+      } else if (nextStatus === "cleared") {
+        showOverlay(
+          "게임 클리어!",
+          `축하합니다! 사과 <strong>${WIN_SCORE}</strong>개를 모두 먹었습니다.`,
+          "새 게임 시작"
+        );
+      }
+    }
+
+    function step() {
+      if (status !== "playing") return;
+
+      direction = nextDirection;
+      const head = snake[0];
+      const newHead = { x: head.x + direction.x, y: head.y + direction.y };
+
+      // 20x20 벽 충돌 검사
+      if (
+        newHead.x < 0 ||
+        newHead.x >= GRID_SIZE ||
+        newHead.y < 0 ||
+        newHead.y >= GRID_SIZE
+      ) {
+        finishGame("gameover");
+        return;
+      }
+
+      const willEat = newHead.x === apple.x && newHead.y === apple.y;
+      const nextSnake = [newHead, ...snake];
+      if (!willEat) {
+        nextSnake.pop(); // 사과를 안 먹으면 꼬리 이동으로 길이 유지
+      }
+
+      snake = nextSnake;
+
+      if (willEat) {
+        score += 1;
+        updateHud();
+        if (score >= WIN_SCORE) {
+          draw();
+          finishGame("cleared");
+          return;
+        }
+        spawnApple();
+      }
+
+      draw();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // 격자선 그리기
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 1;
+      for (let i = 1; i < GRID_SIZE; i++) {
+        const pos = i * cellSize;
+        ctx.beginPath();
+        ctx.moveTo(pos, 0);
+        ctx.lineTo(pos, canvas.height);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(0, pos);
+        ctx.lineTo(canvas.width, pos);
+        ctx.stroke();
+      }
+
+      // 사과 그리기
+      ctx.fillStyle = "#ef4444";
+      ctx.beginPath();
+      ctx.arc(
+        (apple.x + 0.5) * cellSize,
+        (apple.y + 0.5) * cellSize,
+        cellSize * 0.38,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      // 지렁이 그리기 (머리는 밝은 초록, 몸통은 진한 초록)
+      snake.forEach((seg, idx) => {
+        ctx.fillStyle = idx === 0 ? "#4ade80" : "#16a34a";
+        const pad = idx === 0 ? 2 : 3;
+        ctx.fillRect(
+          seg.x * cellSize + pad,
+          seg.y * cellSize + pad,
+          cellSize - pad * 2,
+          cellSize - pad * 2
+        );
+      });
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) {
+        e.preventDefault();
+      }
+
+      if (e.key === "r" || e.key === "R") {
+        initGame(true);
+        return;
+      }
+
+      if (status === "idle" && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
+        initGame(true);
+      }
+
+      const candidates = {
+        ArrowUp: { x: 0, y: -1 },
+        ArrowDown: { x: 0, y: 1 },
+        ArrowLeft: { x: -1, y: 0 },
+        ArrowRight: { x: 1, y: 0 }
+      };
+
+      const chosen = candidates[e.key];
+      if (!chosen) return;
+
+      // 현재 진행 방향의 정반대 방향 전환 방지
+      const isOpposite = chosen.x === -direction.x && chosen.y === -direction.y;
+      if (!isOpposite) {
+        nextDirection = chosen;
+      }
+    });
+
+    startBtn.addEventListener("click", () => initGame(true));
+    restartBtn.addEventListener("click", () => initGame(true));
+
+    initGame(false);
+  </script>
+</body>
+</html>
